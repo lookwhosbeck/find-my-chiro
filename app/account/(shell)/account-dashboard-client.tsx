@@ -4,7 +4,7 @@ import dynamic from 'next/dynamic';
 import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { AlertTriangle, CheckCircle2, Circle, CircleHelp, Clock3, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Circle, CircleHelp, Clock3, Shield, ShieldCheck } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -26,7 +26,7 @@ import {
   flushPendingChiropractorSignupIfAny,
   flushPendingPatientSignupIfAny,
 } from '@/app/lib/auth';
-import { uploadAvatar, deleteAvatar, updateProfileAvatarUrl } from '@/app/lib/avatar-upload';
+import { uploadProfileImage, deleteAvatar, updateProfileAvatarUrl } from '@/app/lib/avatar-upload';
 import { parseWelcomeVideoUrlInput } from '@/app/lib/welcome-video-url';
 import { dispatchProfileUpdated } from '@/app/lib/profile-events';
 import { UserAvatar } from '@/app/components/UserAvatar';
@@ -147,6 +147,11 @@ interface ChiropractorProfile {
   organization_id?: string | null;
   budget_range?: string | null;
   welcome_video_url?: string | null;
+  certifications?: string | null;
+  other_modalities?: string | null;
+  other_focus_areas?: string | null;
+  other_insurances?: string | null;
+  family_photo_url?: string | null;
   updated_at: string;
   license_verification_status?: string | null;
   onboarding_completed_at?: string | null;
@@ -208,6 +213,14 @@ export function MovynAccountDashboardShell({
   const [practiceEditing, setPracticeEditing] = useState(false);
   const [preferencesEditing, setPreferencesEditing] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [uploadingFamily, setUploadingFamily] = useState(false);
+  const [photoMessage, setPhotoMessage] = useState<string | null>(null);
+  const [familyPhotoUrl, setFamilyPhotoUrl] = useState<string | null>(null);
+  const [otherModality, setOtherModality] = useState('');
+  const [otherFocus, setOtherFocus] = useState('');
+  const [otherInsurance, setOtherInsurance] = useState('');
+  const [bioBusy, setBioBusy] = useState(false);
+  const [bioMessage, setBioMessage] = useState<string | null>(null);
   const [billingBusy, setBillingBusy] = useState(false);
   const [checkoutBanner, setCheckoutBanner] = useState<string | null>(null);
   const [checkoutSyncing, setCheckoutSyncing] = useState(false);
@@ -242,6 +255,7 @@ export function MovynAccountDashboardShell({
     license_number: '',
     accepting_new_patients: true,
     welcome_video_url: '',
+    certifications: '',
   });
 
   const [patientForm, setPatientForm] = useState({
@@ -502,8 +516,13 @@ export function MovynAccountDashboardShell({
         license_number: '',
         accepting_new_patients: true,
         welcome_video_url: '',
+        certifications: '',
       });
       setChiroBudgetRange('');
+      setFamilyPhotoUrl(null);
+      setOtherModality('');
+      setOtherFocus('');
+      setOtherInsurance('');
       setOrgForm({
         name: '',
         address_line_1: '',
@@ -523,8 +542,13 @@ export function MovynAccountDashboardShell({
       license_number: row.license_number || '',
       accepting_new_patients: row.accepting_new_patients ?? true,
       welcome_video_url: row.welcome_video_url || '',
+      certifications: row.certifications || '',
     });
     setChiroBudgetRange(row.budget_range || '');
+    setFamilyPhotoUrl(row.family_photo_url || null);
+    setOtherModality(row.other_modalities || '');
+    setOtherFocus(row.other_focus_areas || '');
+    setOtherInsurance(row.other_insurances || '');
 
     const org = row.organizations;
     if (org) {
@@ -612,7 +636,7 @@ export function MovynAccountDashboardShell({
       const authUser = session.user;
       setUser(authUser);
 
-      void Promise.allSettled([
+      await Promise.allSettled([
         flushPendingChiropractorSignupIfAny(supabase),
         flushPendingPatientSignupIfAny(supabase),
       ]);
@@ -833,20 +857,62 @@ export function MovynAccountDashboardShell({
     if (!user || !event.target.files?.length) return;
     const file = event.target.files[0];
     setUploadingAvatar(true);
+    setPhotoMessage(null);
     try {
-      const avatarUrl = await uploadAvatar(file, user.id);
-      if (!avatarUrl) throw new Error('Failed to upload avatar');
-      const success = await updateProfileAvatarUrl(user.id, avatarUrl);
-      if (!success) throw new Error('Failed to update profile');
+      const uploaded = await uploadProfileImage(file, user.id, 'avatar');
+      if (uploaded.ok === false) {
+        setPhotoMessage(uploaded.error);
+        return;
+      }
+      const success = await updateProfileAvatarUrl(user.id, uploaded.url);
+      if (!success) {
+        setPhotoMessage('The photo uploaded, but your profile did not save it. Try again.');
+        return;
+      }
       setProfile((prev) =>
-        prev ? { ...prev, avatar_url: avatarUrl, updated_at: new Date().toISOString() } : null,
+        prev ? { ...prev, avatar_url: uploaded.url, updated_at: new Date().toISOString() } : null,
       );
+      setPhotoMessage('Headshot saved.');
       dispatchProfileUpdated();
     } catch (e) {
       console.error(e);
-      alert('Error uploading avatar. Please try again.');
+      setPhotoMessage(supabaseErrorMessage(e));
     } finally {
       setUploadingAvatar(false);
+      event.target.value = '';
+    }
+  };
+
+  const handleFamilyUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    if (!user || !event.target.files?.length) return;
+    const file = event.target.files[0];
+    setUploadingFamily(true);
+    setPhotoMessage(null);
+    try {
+      const uploaded = await uploadProfileImage(file, user.id, 'family');
+      if (uploaded.ok === false) {
+        setPhotoMessage(uploaded.error);
+        return;
+      }
+      const { error } = await supabase
+        .from('chiropractors')
+        .update({ family_photo_url: uploaded.url, updated_at: new Date().toISOString() })
+        .eq('id', user.id);
+      if (error) {
+        if (error.code === '42703') {
+          setPhotoMessage('Family photos need the latest database migration before they can be saved.');
+        } else {
+          setPhotoMessage(supabaseErrorMessage(error));
+        }
+        return;
+      }
+      setFamilyPhotoUrl(uploaded.url);
+      setPhotoMessage('Family photo saved.');
+    } catch (e) {
+      console.error(e);
+      setPhotoMessage(supabaseErrorMessage(e));
+    } finally {
+      setUploadingFamily(false);
       event.target.value = '';
     }
   };
@@ -893,6 +959,23 @@ export function MovynAccountDashboardShell({
       if (error) throw error;
 
       setProfileForm((f) => ({ ...f, email: nextEmail }));
+      if (profile.role === 'chiropractor') {
+        const bioPatch = {
+          bio: chiropractorForm.bio.trim() || null,
+          certifications: chiropractorForm.certifications.trim() || null,
+          updated_at: new Date().toISOString(),
+        };
+        const { error: bioErr } = await supabase.from('chiropractors').update(bioPatch).eq('id', user.id);
+        if (bioErr && (bioErr.code === '42703' || /certifications/i.test(bioErr.message || ''))) {
+          const { error: retryErr } = await supabase
+            .from('chiropractors')
+            .update({ bio: bioPatch.bio, updated_at: bioPatch.updated_at })
+            .eq('id', user.id);
+          if (retryErr) throw retryErr;
+        } else if (bioErr) {
+          throw bioErr;
+        }
+      }
       setProfile((prev) =>
         prev
           ? {
@@ -965,6 +1048,7 @@ export function MovynAccountDashboardShell({
         license_number: chiropractorForm.license_number.trim() || null,
         accepting_new_patients: chiropractorForm.accepting_new_patients,
         welcome_video_url: welcomeVideoUrl,
+        certifications: chiropractorForm.certifications.trim() || null,
         updated_at: new Date().toISOString(),
       };
 
@@ -977,7 +1061,13 @@ export function MovynAccountDashboardShell({
 
       if (existingChiro) {
         const { error: chiroErr } = await supabase.from('chiropractors').update(chiroPayload).eq('id', user.id);
-        if (chiroErr) throw chiroErr;
+        if (chiroErr && (chiroErr.code === '42703' || /certifications/i.test(chiroErr.message || ''))) {
+          const { certifications: _drop, ...withoutCerts } = chiroPayload;
+          const retry = await supabase.from('chiropractors').update(withoutCerts).eq('id', user.id);
+          if (retry.error) throw retry.error;
+        } else if (chiroErr) {
+          throw chiroErr;
+        }
       } else {
         const { error: chiroErr } = await supabase.from('chiropractors').insert({ id: user.id, ...chiroPayload });
         if (chiroErr) throw chiroErr;
@@ -1046,11 +1136,36 @@ export function MovynAccountDashboardShell({
       const budgetPayload = {
         id: user.id,
         budget_range: chiroBudgetRange.trim() || null,
+        other_modalities: otherModality.trim() || null,
+        other_focus_areas: otherFocus.trim() || null,
+        other_insurances: otherInsurance.trim() || null,
         updated_at: new Date().toISOString(),
       };
       const { error: bErr } = await supabase.from('chiropractors').update(budgetPayload).eq('id', user.id);
-      if (bErr) throw bErr;
-      setChiropractorProfile((prev) => (prev ? { ...prev, budget_range: budgetPayload.budget_range ?? undefined } : prev));
+      if (bErr && (bErr.code === '42703' || /column .* does not exist/i.test(bErr.message || ''))) {
+        const { error: retryErr } = await supabase
+          .from('chiropractors')
+          .update({
+            budget_range: budgetPayload.budget_range,
+            updated_at: budgetPayload.updated_at,
+          })
+          .eq('id', user.id);
+        if (retryErr) throw retryErr;
+        alert('Techniques were saved. The extra text fields need the latest database migration before they can be stored.');
+      } else if (bErr) {
+        throw bErr;
+      }
+      setChiropractorProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              budget_range: budgetPayload.budget_range ?? undefined,
+              other_modalities: budgetPayload.other_modalities,
+              other_focus_areas: budgetPayload.other_focus_areas,
+              other_insurances: budgetPayload.other_insurances,
+            }
+          : prev,
+      );
     } catch (e) {
       console.error(e);
       alert(`Could not update specialties. ${supabaseErrorMessage(e)}`);
@@ -1296,6 +1411,12 @@ export function MovynAccountDashboardShell({
   const navComingSoonFiltered = navComingSoon;
 
   const navGroups = buildAccountSettingsNavGroups(navAvailable, navComingSoonFiltered);
+  if (isAdmin) {
+    navGroups.unshift({
+      title: 'Admin',
+      items: [{ title: 'License approvals', href: '/admin', icon: Shield }],
+    });
+  }
 
   const displayName =
     [profileForm.first_name, profileForm.last_name].filter(Boolean).join(' ') || 'there';
@@ -1313,12 +1434,6 @@ export function MovynAccountDashboardShell({
     philosophies: chiroPhilosophyNames,
     focusAreas: chiroFocusNames,
     paymentModels: chiroPaymentNames,
-  });
-
-  const emailUpdated = new Date(profile.updated_at).toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
   });
 
   const adminOnRoleSection =
@@ -1409,6 +1524,56 @@ export function MovynAccountDashboardShell({
   const openAvatarPicker = () => {
     if (uploadingAvatar) return;
     document.getElementById('account-avatar-input')?.click();
+  };
+
+  const writeAccountBio = async () => {
+    setBioBusy(true);
+    setBioMessage(null);
+    try {
+      const session = await resolveBrowserSession(supabase);
+      const res = await fetch('/api/bio/generate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
+        body: JSON.stringify({
+          firstName: profileForm.first_name,
+          lastName: profileForm.last_name,
+          college: chiropractorForm.chiropractic_college,
+          graduationYear: chiropractorForm.graduation_year,
+          clinicName: orgForm.name,
+          city: orgForm.city,
+          state: orgForm.state,
+          modalities: chiroModalityNames,
+          focusAreas: chiroFocusNames,
+          businessModel: chiroPaymentNames[0]?.toLowerCase() ?? '',
+          certifications: chiropractorForm.certifications,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        bio?: string;
+        error?: string;
+        warning?: string;
+      };
+      if (!res.ok || !json.bio?.trim()) {
+        setBioMessage(json.error || 'Could not write a bio. You can type one and save the rest of the profile.');
+        return;
+      }
+      if (!practiceEditing) {
+        practiceSnapshotRef.current = {
+          org: { ...orgForm },
+          chiro: { ...chiropractorForm },
+        };
+        setPracticeEditing(true);
+      }
+      setChiropractorForm((prev) => ({ ...prev, bio: json.bio?.trim() || prev.bio }));
+      setBioMessage(json.warning || 'Bio drafted. Edit it, then save.');
+    } catch {
+      setBioMessage('Could not write a bio. You can type one and save the rest of the profile.');
+    } finally {
+      setBioBusy(false);
+    }
   };
 
   /** Figma 26:993 — Getting Started with Movyn. Narrow card with license status, profile completeness checklist, and CTAs. */
@@ -1612,9 +1777,9 @@ export function MovynAccountDashboardShell({
 
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-1">
-              <Label className="text-sm font-medium leading-none text-foreground">Profile photo</Label>
+              <Label className="text-sm font-medium leading-none text-foreground">Headshot</Label>
               <p className="text-sm text-muted-foreground">
-                JPG, PNG, or GIF. Max 5MB. Last updated {emailUpdated}.
+                JPEG or PNG, up to 5MB. You can upload this without unlocking the name fields.
               </p>
             </div>
             <div className="flex items-center gap-3">
@@ -1634,9 +1799,9 @@ export function MovynAccountDashboardShell({
                   variant="secondary"
                   size="sm"
                   onClick={openAvatarPicker}
-                  disabled={uploadingAvatar || profileLocked}
+                  disabled={uploadingAvatar}
                 >
-                  {uploadingAvatar ? 'Uploading…' : profile.avatar_url ? 'Change photo' : 'Upload photo'}
+                  {uploadingAvatar ? 'Uploading…' : profile.avatar_url ? 'Change headshot' : 'Upload headshot'}
                 </Button>
                 {profile.avatar_url ? (
                   <Button
@@ -1644,13 +1809,46 @@ export function MovynAccountDashboardShell({
                     variant="ghost"
                     size="sm"
                     onClick={handleAvatarDelete}
-                    disabled={uploadingAvatar || profileLocked}
+                    disabled={uploadingAvatar}
                   >
                     Remove
                   </Button>
                 ) : null}
               </div>
             </div>
+            {showChiroAccountUI ? (
+              <div className="flex flex-col gap-2 border-t border-border pt-3">
+                <Label className="text-sm font-medium leading-none text-foreground">Family or practice photo</Label>
+                <p className="text-sm text-muted-foreground">JPEG or PNG, up to 5MB. Saved on your profile.</p>
+                <div className="flex items-center gap-3">
+                  {familyPhotoUrl ? (
+                    <img
+                      src={familyPhotoUrl}
+                      alt="Family or practice"
+                      className="size-12 rounded-md object-cover"
+                    />
+                  ) : (
+                    <div className="bg-muted text-muted-foreground flex size-12 items-center justify-center rounded-md text-xs">
+                      None
+                    </div>
+                  )}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={uploadingFamily}
+                    onClick={() => document.getElementById('account-family-input')?.click()}
+                  >
+                    {uploadingFamily ? 'Uploading…' : familyPhotoUrl ? 'Change family photo' : 'Upload family photo'}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+            {photoMessage ? (
+              <p className="text-sm text-muted-foreground" role="status">
+                {photoMessage}
+              </p>
+            ) : null}
           </div>
         </AccountFormCard>
       </AccountFormPage>
@@ -1665,6 +1863,21 @@ export function MovynAccountDashboardShell({
         description="Where you see patients and how you present your professional profile."
       >
         <AccountFormCard>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-muted-foreground">
+              {practiceLocked
+                ? 'These fields are view-only until you choose Edit. License review does not lock them.'
+                : 'Edit your practice, then save. Empty fields are ones you have not filled in.'}
+            </p>
+            <div className="flex gap-2">
+              <Button type="button" variant="secondary" onClick={handleToolbarEdit}>
+                {practiceEditing ? 'Cancel' : 'Edit'}
+              </Button>
+              <Button type="button" onClick={handleToolbarSave} disabled={!practiceEditing || saving}>
+                {saving ? 'Saving…' : 'Save'}
+              </Button>
+            </div>
+          </div>
           <AccountFormField id="org-name" label="Practice / clinic name">
             <Input
               id="org-name"
@@ -1734,6 +1947,17 @@ export function MovynAccountDashboardShell({
             label="Professional bio"
             description="Patients will read this on your public profile."
           >
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={bioBusy}
+                onClick={() => void writeAccountBio()}
+              >
+                {bioBusy ? 'Writing…' : 'Auto-write bio'}
+              </Button>
+            </div>
             <Textarea
               id="ch-bio"
               value={chiropractorForm.bio}
@@ -1741,6 +1965,25 @@ export function MovynAccountDashboardShell({
               disabled={practiceLocked}
               placeholder="Tell patients about your experience and approach…"
               rows={4}
+            />
+            {bioMessage ? (
+              <p className="text-sm text-muted-foreground" role="status">
+                {bioMessage}
+              </p>
+            ) : null}
+          </AccountFormField>
+
+          <AccountFormField
+            id="ch-certifications"
+            label="Certifications"
+            description="Optional. Training and college stay as they are."
+          >
+            <Input
+              id="ch-certifications"
+              value={chiropractorForm.certifications}
+              onChange={(e) => setChiropractorForm((p) => ({ ...p, certifications: e.target.value }))}
+              disabled={practiceLocked}
+              placeholder="Webster, CCSP, dry needling…"
             />
           </AccountFormField>
 
@@ -1878,8 +2121,30 @@ export function MovynAccountDashboardShell({
         description="How patients will filter and match to you in search. Choose all that apply."
       >
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {column('Techniques', optionList(MODALITY_OPTIONS, chiroModalityNames, toggleChiroMod))}
-          {column('Specialties', optionList(FOCUS_AREA_OPTIONS, chiroFocusNames, toggleChiroFocus))}
+          {column(
+            'Techniques',
+            <div className="flex flex-col gap-3">
+              {optionList(MODALITY_OPTIONS, chiroModalityNames, toggleChiroMod)}
+              <Input
+                value={otherModality}
+                onChange={(e) => setOtherModality(e.target.value)}
+                placeholder="Other technique"
+                aria-label="Other technique"
+              />
+            </div>,
+          )}
+          {column(
+            'Specialties',
+            <div className="flex flex-col gap-3">
+              {optionList(FOCUS_AREA_OPTIONS, chiroFocusNames, toggleChiroFocus)}
+              <Input
+                value={otherFocus}
+                onChange={(e) => setOtherFocus(e.target.value)}
+                placeholder="Other focus area"
+                aria-label="Other focus area"
+              />
+            </div>,
+          )}
           {column(
             'Philosophy',
             optionList(PHILOSOPHY_OPTIONS, chiroPhilosophyNames, toggleChiroPhilosophy),
@@ -1890,7 +2155,15 @@ export function MovynAccountDashboardShell({
           )}
           {column(
             'Insurance',
-            optionList(CHIRO_INSURANCE_OPTIONS, chiroInsuranceNames, toggleChiroInsurance),
+            <div className="flex flex-col gap-3">
+              {optionList(CHIRO_INSURANCE_OPTIONS, chiroInsuranceNames, toggleChiroInsurance)}
+              <Input
+                value={otherInsurance}
+                onChange={(e) => setOtherInsurance(e.target.value)}
+                placeholder="Other insurance or payment option"
+                aria-label="Other insurance or payment option"
+              />
+            </div>,
           )}
           {column(
             'Budget range',
@@ -2296,10 +2569,18 @@ export function MovynAccountDashboardShell({
           <input
             id="account-avatar-input"
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
             className="sr-only"
             onChange={handleAvatarUpload}
             disabled={uploadingAvatar}
+          />
+          <input
+            id="account-family-input"
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
+            className="sr-only"
+            onChange={handleFamilyUpload}
+            disabled={uploadingFamily}
           />
           <div className="flex items-center gap-3">
             <button

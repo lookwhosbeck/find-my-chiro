@@ -30,7 +30,7 @@ export function MovynAdminChrome({ defaultOpen, children }: { defaultOpen: boole
         navGroups={[
           {
             title: 'Admin',
-            items: [{ title: 'Chiropractors', href: '/admin', icon: ClipboardList }],
+            items: [{ title: 'License approvals', href: '/admin', icon: ClipboardList }],
           },
         ]}
         footer={
@@ -48,7 +48,7 @@ export function MovynAdminChrome({ defaultOpen, children }: { defaultOpen: boole
         }
       />
       <SidebarInset>
-        <MovynSiteHeader title="Chiropractor signups" />
+        <MovynSiteHeader title="License approvals" />
         <div className="flex min-h-0 flex-1 flex-col bg-muted/40">
           <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-[--content-padding]">
             {children}

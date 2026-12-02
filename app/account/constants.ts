@@ -8,6 +8,16 @@ export const MODALITY_OPTIONS = [
   'Thompson',
   'Webster',
   'Cox',
+  'Spinal Decompression',
+  'Cold Laser',
+  'Class IV Laser',
+  'Shockwave Therapy',
+  'Dry Needling',
+  'Acupuncture',
+  'Muscle Stimulation',
+  'Ultrasound',
+  'Neuropathy',
+  'Functional Medicine',
 ] as const;
 
 export const FOCUS_AREA_OPTIONS = [
@@ -17,6 +27,7 @@ export const FOCUS_AREA_OPTIONS = [
   'Wellness',
   'Prenatal',
   'Geriatric',
+  'Nervous System Based',
 ] as const;
 
 export const PREFERRED_DAY_OPTIONS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;

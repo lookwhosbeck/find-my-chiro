@@ -100,7 +100,7 @@ export function MovynNavUser({
               <DropdownMenuItem asChild>
                 <Link href="/admin" className="flex cursor-pointer items-center gap-2">
                   <ShieldIcon className="size-4" />
-                  Admin panel
+                  License approvals
                 </Link>
               </DropdownMenuItem>
             ) : null}

@@ -15,6 +15,11 @@ import { SignupSplitShell } from "../components/SignupSplitShell";
 import layoutStyles from "../components/SignupSplitShell.module.css";
 import { signUpChiropractor, type SignUpData } from "../lib/auth";
 import {
+  CHIRO_INSURANCE_OPTIONS,
+  FOCUS_AREA_OPTIONS,
+  MODALITY_OPTIONS,
+} from "../account/constants";
+import {
   getChiropracticColleges,
   type ChiropracticCollege,
 } from "../lib/queries";
@@ -83,6 +88,8 @@ export function ChiropractorSignupFlow({
     available: boolean;
     remaining: number;
   } | null>(isReview ? { available: false, remaining: 0 } : null);
+  const [bioStatus, setBioStatus] = useState<string | null>(null);
+  const [bioBusy, setBioBusy] = useState(false);
   const [matchTab, setMatchTab] = useState<
     "modalities" | "focus" | "insurance"
   >("modalities");
@@ -97,15 +104,20 @@ export function ChiropractorSignupFlow({
     graduationYear: "2015",
     licenseNumber: "",
     bio: "",
+    certifications: "",
     modalities: [] as string[],
     focusAreas: [] as string[],
     businessModel: "",
     insurances: [] as string[],
+    otherModality: "",
+    otherFocus: "",
+    otherInsurance: "",
     clinicName: "",
     address: "",
     city: "",
     state: "",
     zip: "",
+    phone: "",
     website: "",
     instagram: "",
     signupPlan: "free" as SignupPlan,
@@ -217,10 +229,19 @@ export function ChiropractorSignupFlow({
 
         if (cancelled) return;
         if (!res?.ok) {
-          setSubmitError(
-            json.error ||
-              "Could not verify payment. Start checkout again or contact support.",
-          );
+          const code = json.code;
+          const actionable =
+            code === "founding_full"
+              ? "Founding spots are full. You can still join after the license verification fee, or choose Premium."
+              : code === "missing_email"
+                ? "Checkout finished without an email. Start founding access again and enter your email on the Stripe page. No card is required."
+                : code === "payment_not_complete"
+                  ? "Founding access is not confirmed yet. Wait a moment and refresh, or start it again. No card is required."
+                  : code === "missing_customer"
+                    ? "We could not attach this founding signup to a customer. Start founding access again. No card is required."
+                    : json.error ||
+                      "Could not verify founding access. Start again, or contact support if this keeps happening.";
+          setSubmitError(actionable);
           window.history.replaceState({}, "", "/signup");
           return;
         }
@@ -273,6 +294,52 @@ export function ChiropractorSignupFlow({
     (field: string) => (e: React.ChangeEvent<HTMLTextAreaElement>) => {
       handleInputChange(field, e.target.value);
     };
+
+  const writeBio = async () => {
+    setBioBusy(true);
+    setBioStatus(null);
+    try {
+      const current = formDataRef.current;
+      const res = await fetch("/api/bio/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          firstName: current.firstName,
+          lastName: current.lastName,
+          college: current.college,
+          graduationYear: current.graduationYear,
+          clinicName: current.clinicName,
+          city: current.city,
+          state: current.state,
+          modalities: current.modalities,
+          focusAreas: current.focusAreas,
+          businessModel: current.businessModel,
+          certifications: current.certifications,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        bio?: string;
+        error?: string;
+        warning?: string;
+        source?: string;
+      };
+      if (!res.ok || !json.bio?.trim()) {
+        setBioStatus(json.error || "Could not write a bio. You can type one and continue.");
+        return;
+      }
+      handleInputChange("bio", json.bio.trim());
+      setBioStatus(
+        json.warning ||
+          (json.source === "model"
+            ? "Bio written. Edit it before you continue."
+            : "Drafted from the details you entered. Edit it before you continue."),
+      );
+    } catch {
+      setBioStatus("Could not write a bio. You can type one and continue.");
+    } finally {
+      setBioBusy(false);
+    }
+  };
 
   const handleCheckboxChange = (
     category: "modalities" | "focusAreas" | "insurances",
@@ -1241,9 +1308,11 @@ export function ChiropractorSignupFlow({
                         <button
                           type="button"
                           className={layoutStyles.signupButtonLink}
+                          onClick={() => void writeBio()}
+                          disabled={bioBusy}
                         >
                           <MagicWandIcon width={12} height={12} aria-hidden />
-                          Auto-Write Bio
+                          {bioBusy ? "Writing…" : "Auto-Write Bio"}
                         </button>
                       </div>
                       <textarea
@@ -1253,6 +1322,27 @@ export function ChiropractorSignupFlow({
                         onChange={handleTextAreaChange("bio")}
                         placeholder="Tell patients about your approach."
                         rows={5}
+                      />
+                      {bioStatus ? (
+                        <p className={layoutStyles.signupFormSubtext} role="status">
+                          {bioStatus}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className={layoutStyles.signupField}>
+                      <label
+                        className={layoutStyles.signupLabel}
+                        htmlFor="signup-chiro-certifications"
+                      >
+                        Certifications{" "}
+                        <span style={{ color: "#6b6560" }}>(optional)</span>
+                      </label>
+                      <input
+                        id="signup-chiro-certifications"
+                        className={layoutStyles.signupInput}
+                        value={formData.certifications}
+                        onChange={handleTextFieldChange("certifications")}
+                        placeholder="Webster, dry needling, CCSP…"
                       />
                     </div>
                   </div>
@@ -1323,58 +1413,76 @@ export function ChiropractorSignupFlow({
 
                   <div className={layoutStyles.signupFormTabPanel}>
                     {matchTab === "modalities" && (
-                      <div className={layoutStyles.signupGrid2}>
-                        {[
-                          "Gonstead",
-                          "Diversified",
-                          "Activator",
-                          "TRT",
-                          "SOT",
-                          "Thompson",
-                          "Webster",
-                          "Cox",
-                        ].map((modality) => (
+                      <div className={layoutStyles.signupFormStack}>
+                        <div className={layoutStyles.signupGrid2}>
+                          {MODALITY_OPTIONS.map((modality) => (
+                            <label
+                              key={modality}
+                              className={layoutStyles.signupCheckRow}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={formData.modalities.includes(modality)}
+                                onChange={() =>
+                                  handleCheckboxChange("modalities", modality)
+                                }
+                              />
+                              <span>{modality}</span>
+                            </label>
+                          ))}
+                        </div>
+                        <div className={layoutStyles.signupField}>
                           <label
-                            key={modality}
-                            className={layoutStyles.signupCheckRow}
+                            className={layoutStyles.signupLabel}
+                            htmlFor="signup-chiro-other-modality"
                           >
-                            <input
-                              type="checkbox"
-                              checked={formData.modalities.includes(modality)}
-                              onChange={() =>
-                                handleCheckboxChange("modalities", modality)
-                              }
-                            />
-                            <span>{modality}</span>
+                            Other technique
                           </label>
-                        ))}
+                          <input
+                            id="signup-chiro-other-modality"
+                            className={layoutStyles.signupInput}
+                            value={formData.otherModality}
+                            onChange={handleTextFieldChange("otherModality")}
+                            placeholder="Something not listed"
+                          />
+                        </div>
                       </div>
                     )}
 
                     {matchTab === "focus" && (
-                      <div className={layoutStyles.signupGrid2}>
-                        {[
-                          "Pediatrics",
-                          "Sports",
-                          "Auto Injury",
-                          "Wellness",
-                          "Prenatal",
-                          "Geriatric",
-                        ].map((area) => (
+                      <div className={layoutStyles.signupFormStack}>
+                        <div className={layoutStyles.signupGrid2}>
+                          {FOCUS_AREA_OPTIONS.map((area) => (
+                            <label
+                              key={area}
+                              className={layoutStyles.signupCheckRow}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={formData.focusAreas.includes(area)}
+                                onChange={() =>
+                                  handleCheckboxChange("focusAreas", area)
+                                }
+                              />
+                              <span>{area}</span>
+                            </label>
+                          ))}
+                        </div>
+                        <div className={layoutStyles.signupField}>
                           <label
-                            key={area}
-                            className={layoutStyles.signupCheckRow}
+                            className={layoutStyles.signupLabel}
+                            htmlFor="signup-chiro-other-focus"
                           >
-                            <input
-                              type="checkbox"
-                              checked={formData.focusAreas.includes(area)}
-                              onChange={() =>
-                                handleCheckboxChange("focusAreas", area)
-                              }
-                            />
-                            <span>{area}</span>
+                            Other focus area
                           </label>
-                        ))}
+                          <input
+                            id="signup-chiro-other-focus"
+                            className={layoutStyles.signupInput}
+                            value={formData.otherFocus}
+                            onChange={handleTextFieldChange("otherFocus")}
+                            placeholder="Something not listed"
+                          />
+                        </div>
                       </div>
                     )}
 
@@ -1431,14 +1539,7 @@ export function ChiropractorSignupFlow({
                             Which insurances do you accept?
                           </p>
                           <div className={layoutStyles.signupGrid2}>
-                            {[
-                              "BCBS",
-                              "Aetna",
-                              "Cigna",
-                              "UnitedHealthcare",
-                              "Medicare",
-                              "Medicaid",
-                            ].map((insurance) => (
+                            {CHIRO_INSURANCE_OPTIONS.map((insurance) => (
                               <label
                                 key={insurance}
                                 className={layoutStyles.signupCheckRow}
@@ -1458,6 +1559,21 @@ export function ChiropractorSignupFlow({
                                 <span>{insurance}</span>
                               </label>
                             ))}
+                          </div>
+                          <div className={layoutStyles.signupField}>
+                            <label
+                              className={layoutStyles.signupLabel}
+                              htmlFor="signup-chiro-other-insurance"
+                            >
+                              Other insurance or payment option
+                            </label>
+                            <input
+                              id="signup-chiro-other-insurance"
+                              className={layoutStyles.signupInput}
+                              value={formData.otherInsurance}
+                              onChange={handleTextFieldChange("otherInsurance")}
+                              placeholder="Type a plan that is not listed"
+                            />
                           </div>
                         </div>
                       </div>
@@ -1565,6 +1681,22 @@ export function ChiropractorSignupFlow({
                           placeholder="12345"
                         />
                       </div>
+                    </div>
+                    <div className={layoutStyles.signupField}>
+                      <label
+                        className={layoutStyles.signupLabel}
+                        htmlFor="signup-chiro-phone"
+                      >
+                        Practice phone
+                      </label>
+                      <input
+                        id="signup-chiro-phone"
+                        className={layoutStyles.signupInput}
+                        value={formData.phone}
+                        onChange={handleTextFieldChange("phone")}
+                        placeholder="(555) 555-0100"
+                        autoComplete="tel"
+                      />
                     </div>
                     <div className={layoutStyles.signupField}>
                       <label

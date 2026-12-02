@@ -23,7 +23,7 @@ export type SignInAccountTab = 'chiropractor' | 'patient';
 
 const formSchema = z.object({
   email: z.email(),
-  password: z.string().min(8, { message: 'Password must be at least 8 characters' }),
+  password: z.string().min(6, { message: 'Password must be at least 6 characters' }),
 });
 
 export type SignInFormValues = z.infer<typeof formSchema>;
@@ -38,6 +38,7 @@ export type SignInForms03Props = {
   canResendVerification?: boolean;
   resendStatus?: 'idle' | 'sending' | 'sent';
   resendMessage?: string | null;
+  notice?: string | null;
   onResendVerification?: (email: string) => void;
 };
 
@@ -51,6 +52,7 @@ export function SignInForms03({
   canResendVerification = false,
   resendStatus = 'idle',
   resendMessage = null,
+  notice = null,
   onResendVerification,
 }: SignInForms03Props) {
   const form = useForm<SignInFormValues>({
@@ -143,6 +145,10 @@ export function SignInForms03({
                   </FormItem>
                 )}
               />
+
+              {notice && !error ? (
+                <div className="rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground">{notice}</div>
+              ) : null}
 
               {resendStatus === 'sent' ? (
                 <div className="rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground">

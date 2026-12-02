@@ -2,6 +2,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { resolveBrowserSession } from './auth-session-client';
 import { createSupabaseClient } from './supabase-client';
 import { clampSearchRadiusMiles } from './search-radius';
+import {
+  buildPendingChiroSignup,
+  buildPendingPatientSignup,
+  mapInsuranceLabelToDb,
+  mapSignupBusinessModelToPaymentModelName,
+} from './signup-pending';
 
 function normalizePatientInsuranceForDb(raw: string | undefined): string | null {
   const t = raw?.trim();
@@ -15,25 +21,6 @@ function normalizePatientBudgetForDb(raw: string | undefined): string | null {
   return t;
 }
 
-/** Signup form uses BCBS; DB seed uses full carrier name */
-const SIGNUP_INSURANCE_TO_DB_NAME: Record<string, string> = {
-  BCBS: 'Blue Cross Blue Shield',
-  Aetna: 'Aetna',
-  Cigna: 'Cigna',
-  UnitedHealthcare: 'UnitedHealthcare',
-  Medicare: 'Medicare',
-  Medicaid: 'Medicaid',
-};
-
-function mapSignupBusinessModelToPaymentModelName(raw: string): string | null {
-  const k = raw?.toLowerCase().trim();
-  if (k === 'cash') return 'Cash';
-  if (k === 'insurance') return 'Insurance';
-  if (k === 'hybrid') return 'Hybrid';
-  if (raw === 'Cash' || raw === 'Insurance' || raw === 'Hybrid') return raw;
-  return null;
-}
-
 /**
  * Inserts junction rows for the new chiropractor (same tables as account Specialties save).
  */
@@ -45,7 +32,7 @@ async function insertChiropractorJunctionSelections(
   const paymentName = mapSignupBusinessModelToPaymentModelName(data.businessModel);
   const paymentNames = paymentName ? [paymentName] : [];
 
-  const insuranceNames = data.insurances.map((label) => SIGNUP_INSURANCE_TO_DB_NAME[label] ?? label);
+  const insuranceNames = data.insurances.map((label) => mapInsuranceLabelToDb(label));
 
   const specs: [string, string, string, string[]][] = [
     ['chiropractor_modalities', 'modalities', 'modality_id', data.modalities],
@@ -63,7 +50,10 @@ async function insertChiropractorJunctionSelections(
       .filter((id): id is string => Boolean(id));
     if (!ids.length) continue;
     const payload = ids.map((id) => ({ chiropractor_id: chiropractorId, [fkCol]: id }));
-    const { error: insErr } = await supabase.from(table).insert(payload);
+    const { error: insErr } = await supabase.from(table).upsert(payload, {
+      onConflict: `chiropractor_id,${fkCol}`,
+      ignoreDuplicates: true,
+    });
     if (insErr) return { error: new Error(insErr.message) };
   }
 
@@ -76,7 +66,8 @@ function hasSignupClinicLocationData(data: SignUpData): boolean {
     data.address?.trim() ||
     data.city?.trim() ||
     data.state?.trim() ||
-    data.zip?.trim()
+    data.zip?.trim() ||
+    data.phone?.trim()
   );
 }
 
@@ -98,6 +89,7 @@ async function attachClinicOrganizationFromSignup(
     city: data.city?.trim() || null,
     state: data.state?.trim() || null,
     zip_code: data.zip?.trim() || null,
+    phone: data.phone?.trim() || null,
     created_by: userId,
   };
 
@@ -165,6 +157,7 @@ async function tryAttachClinicViaApi(accessToken: string, data: SignUpData): Pro
         city: data.city,
         state: data.state,
         zip: data.zip,
+        phone: data.phone,
       }),
     });
     if (!res.ok) return false;
@@ -262,12 +255,17 @@ export interface SignUpData {
   graduationYear: string;
   licenseNumber: string;
   bio: string;
+  /** Optional certifications. Does not replace any training field. */
+  certifications?: string;
 
   // Step 3: Matching Data
   modalities: string[];
   focusAreas: string[];
   businessModel: string;
   insurances: string[];
+  otherModality?: string;
+  otherFocus?: string;
+  otherInsurance?: string;
 
   // Step 4: Organization/Location
   clinicName: string;
@@ -275,6 +273,7 @@ export interface SignUpData {
   city: string;
   state: string;
   zip: string;
+  phone?: string;
   website: string;
   instagram: string;
 
@@ -452,18 +451,34 @@ async function persistChiropractorSignupData(
   const chiropractorData = {
     id: userId,
     bio: data.bio || null,
+    certifications: data.certifications?.trim() || null,
     chiropractic_college: data.college || null,
     graduation_year: data.graduationYear ? parseInt(data.graduationYear, 10) : null,
     license_number: data.licenseNumber || null,
     website_url: data.website || null,
     instagram_handle: data.instagram || null,
+    other_modalities: data.otherModality?.trim() || null,
+    other_focus_areas: data.otherFocus?.trim() || null,
+    other_insurances: data.otherInsurance?.trim() || null,
     accepting_new_patients: true,
     updated_at: new Date().toISOString(),
   };
 
-  const { error: chiroError } = await supabase.from('chiropractors').upsert(chiropractorData, {
+  let { error: chiroError } = await supabase.from('chiropractors').upsert(chiropractorData, {
     onConflict: 'id',
   });
+
+  if (chiroError && (chiroError.code === '42703' || /column .* does not exist/i.test(chiroError.message))) {
+    const {
+      certifications: _certifications,
+      other_modalities: _otherModalities,
+      other_focus_areas: _otherFocus,
+      other_insurances: _otherInsurance,
+      ...core
+    } = chiropractorData;
+    const retry = await supabase.from('chiropractors').upsert(core, { onConflict: 'id' });
+    chiroError = retry.error;
+  }
 
   if (chiroError) {
     console.error('Chiropractor upsert error:', chiroError);
@@ -568,6 +583,25 @@ export async function checkLicenseExists(licenseNumber: string): Promise<boolean
   }
 }
 
+function newCommitToken(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+/** Best-effort copy of pending_signup when the insert trigger has not applied it yet. */
+async function commitStoredSignup(userId: string, commitToken: string): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    await fetch('/api/signup/commit-profile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId, commitToken }),
+    });
+  } catch {
+    /* /auth/confirm applies metadata that is still on the auth user */
+  }
+}
+
 /**
  * Register a new chiropractor user
  * Creates auth user and stores all data in chiropractors table
@@ -584,6 +618,9 @@ export async function signUpChiropractor(data: SignUpData): Promise<SignUpResult
       }
     }
 
+    const commitToken = newCommitToken();
+    const pending = buildPendingChiroSignup(data, data.markReadyForReview);
+
     // Step 1: Create auth user
     // Note: If email confirmation is required, the user will be created but not confirmed
     const { data: authData, error: authError } = await supabase.auth.signUp({
@@ -594,11 +631,11 @@ export async function signUpChiropractor(data: SignUpData): Promise<SignUpResult
           first_name: data.firstName,
           last_name: data.lastName,
           role: 'chiropractor',
+          signup_commit_token: commitToken,
+          pending_signup: pending,
         },
-        // Only set redirect if we're in the browser and email confirmation is enabled
-        // For local development, you may want to disable email confirmation in Supabase settings
-        emailRedirectTo: typeof window !== 'undefined' 
-          ? `${window.location.origin}/auth/callback` 
+        emailRedirectTo: typeof window !== 'undefined'
+          ? `${window.location.origin}/auth/confirm`
           : undefined,
       },
     });
@@ -633,6 +670,8 @@ export async function signUpChiropractor(data: SignUpData): Promise<SignUpResult
       return { success: false, error: 'Failed to create user account. Please try again.' };
     }
 
+    await commitStoredSignup(userId, commitToken);
+
     if (authData.session) {
       await supabase.auth.setSession({
         access_token: authData.session.access_token,
@@ -658,8 +697,7 @@ export async function signUpChiropractor(data: SignUpData): Promise<SignUpResult
       return { success: true, userId };
     }
 
-    // Email confirmation on: no JWT yet — RLS blocks inserts. Trigger bootstrapped profile + chiropractor;
-    // full wizard is applied after verify via sessionStorage + flush on /account.
+    // Same-browser fallback if the server copy has not landed yet.
     storePendingChiropractorSignup(userId, data, data.markReadyForReview);
     return { success: true, userId, needsEmailVerification: true };
   } catch (error: any) {
@@ -676,6 +714,9 @@ export async function signUpPatient(data: PatientSignUpData): Promise<SignUpResu
   try {
     const supabase = createSupabaseClient();
 
+    const commitToken = newCommitToken();
+    const pending = buildPendingPatientSignup(data);
+
     // Step 1: Create auth user
     const { data: authData, error: authError } = await supabase.auth.signUp({
       email: data.email,
@@ -685,9 +726,11 @@ export async function signUpPatient(data: PatientSignUpData): Promise<SignUpResu
           first_name: data.firstName,
           last_name: data.lastName,
           role: 'patient',
+          signup_commit_token: commitToken,
+          pending_signup: pending,
         },
         emailRedirectTo: typeof window !== 'undefined'
-          ? `${window.location.origin}/auth/callback`
+          ? `${window.location.origin}/auth/confirm`
           : undefined,
       },
     });
@@ -706,6 +749,8 @@ export async function signUpPatient(data: PatientSignUpData): Promise<SignUpResu
     }
 
     const userId = authData.user.id;
+
+    await commitStoredSignup(userId, commitToken);
 
     if (authData.session) {
       await supabase.auth.setSession({

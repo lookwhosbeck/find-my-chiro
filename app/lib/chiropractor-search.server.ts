@@ -5,6 +5,7 @@ import zipcodes from 'zipcodes';
 import { haversineMiles, normalizeUsZip } from './geo';
 import { mapChiropractorDataFromNormalizedSchema, type Chiropractor, type PatientSearchFilters } from './queries';
 import { scoreChiropractors } from './patient-match';
+import { PUBLIC_DIRECTORY_LICENSE_STATUS } from './license-visibility';
 import { clampSearchRadiusMiles } from './search-radius';
 
 const GEO_CANDIDATE_CAP = 500;
@@ -50,7 +51,7 @@ export async function searchChiropractorsWithClient(
     let query = supabase
       .from('chiropractors')
       .select(directorySelect(includeFoundingMember))
-      .eq('license_verification_status', 'approved')
+      .eq('license_verification_status', PUBLIC_DIRECTORY_LICENSE_STATUS)
       .order('updated_at', { ascending: false });
 
     // ZIP search: only practices accepting patients. National browse: every listed DC (network gravity).

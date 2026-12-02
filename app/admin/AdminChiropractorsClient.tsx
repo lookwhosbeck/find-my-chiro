@@ -19,9 +19,10 @@ import { cn } from '@/lib/utils';
 import type { AdminChiroRow } from '@/app/lib/admin-chiropractors.server';
 
 function visibilityLabel(status: string): string {
-  if (status === 'approved') return 'On website';
+  if (status === 'approved') return 'Approved · on the map';
+  if (status === 'pending_review') return 'Pending review';
   if (status === 'rejected') return 'Rejected';
-  return 'Hidden';
+  return 'Draft · hidden';
 }
 
 function verificationBadge(status: string): { variant: BadgeProps['variant']; className?: string } {
@@ -166,7 +167,7 @@ export function AdminChiropractorsClient({ initialRows }: { initialRows: AdminCh
               <TableHead>Email</TableHead>
               <TableHead>Practice</TableHead>
               <TableHead>Subscription</TableHead>
-              <TableHead>Website</TableHead>
+              <TableHead>Status</TableHead>
               <TableHead>Signed up</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>

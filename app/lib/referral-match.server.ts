@@ -4,6 +4,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { mapChiropractorDataFromNormalizedSchema, type Chiropractor, type PatientSearchFilters } from './queries';
 import { scoreChiropractors } from './patient-match';
+import { PUBLIC_DIRECTORY_LICENSE_STATUS } from './license-visibility';
 
 const CHIRO_SELECT = `
   *,
@@ -28,7 +29,7 @@ export async function computeMatchForReferral(
     .select(CHIRO_SELECT)
     .eq('id', chiropractorId)
     .eq('accepting_new_patients', true)
-    .eq('license_verification_status', 'approved')
+    .eq('license_verification_status', PUBLIC_DIRECTORY_LICENSE_STATUS)
     .maybeSingle();
 
   if (error || !data) {

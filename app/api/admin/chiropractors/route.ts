@@ -276,7 +276,7 @@ export async function POST(req: NextRequest) {
   const { error: resendErr } = await admin.auth.resend({
     type: 'signup',
     email: profile.email,
-    options: { emailRedirectTo: `${canonicalAppOrigin()}/auth/callback` },
+        options: { emailRedirectTo: `${canonicalAppOrigin()}/auth/confirm` },
   });
 
   if (resendErr) {

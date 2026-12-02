@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
   const str = (k: string) => String(body[k] ?? '').trim();
 
   const hasLoc =
-    str('clinicName') || str('address') || str('city') || str('state') || str('zip');
+    str('clinicName') || str('address') || str('city') || str('state') || str('zip') || str('phone');
   if (!hasLoc) {
     return NextResponse.json({ error: 'No clinic data' }, { status: 400 });
   }
@@ -65,6 +65,7 @@ export async function POST(req: NextRequest) {
     city: str('city') || null,
     state: str('state') || null,
     zip_code: str('zip') || null,
+    phone: str('phone') || null,
     created_by: user.id,
   };
 

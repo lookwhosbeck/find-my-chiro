@@ -42,8 +42,20 @@ function verifyQueryType(action: SupabaseEmailActionType): string {
 }
 
 /**
+ * verifyOtp types to attempt for one link. Signup token hashes are documented
+ * as `email` and, on some Supabase projects, only verify as `signup`.
+ * A mismatch returns "expired" without consuming the other token.
+ */
+export function otpTypesToTry(type: string): string[] {
+  if (type === 'email') return ['email', 'signup'];
+  if (type === 'signup') return ['signup', 'email'];
+  return [type];
+}
+
+/**
  * Map Send Email hook action → verifyOtp /auth/confirm `type` query value.
  * Signup confirmations use `email` per Supabase PKCE password docs.
+ * {@link otpTypesToTry} also attempts `signup` if that first type is rejected.
  */
 export function confirmOtpType(action: SupabaseEmailActionType): string {
   switch (action) {

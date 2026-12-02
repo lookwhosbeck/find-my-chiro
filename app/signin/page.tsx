@@ -21,6 +21,7 @@ export default function SignInPage() {
   const [canResendVerification, setCanResendVerification] = useState(false);
   const [resendStatus, setResendStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [resendMessage, setResendMessage] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -40,8 +41,10 @@ export default function SignInPage() {
       } else if (qErr === 'email_not_confirmed' || sp.get('notice') === 'verify_email') {
         setCanResendVerification(true);
         setError(
-          'Confirm your email before signing in. Verification links last 7 days — send a new one if yours has expired.',
+          'Confirm your email before signing in. Open the link and tap Verify my email. Links last 7 days — send a new one if yours has expired.',
         );
+      } else if (sp.get('notice') === 'email_confirmed') {
+        setNotice('Your email is confirmed. Sign in with your password.');
       }
     }
     void checkUser();
@@ -80,7 +83,7 @@ export default function SignInPage() {
       email,
       options: {
         emailRedirectTo:
-          typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : undefined,
+          typeof window !== 'undefined' ? `${window.location.origin}/auth/confirm` : undefined,
       },
     });
     if (resendError) {
@@ -147,6 +150,7 @@ export default function SignInPage() {
       canResendVerification={canResendVerification}
       resendStatus={resendStatus}
       resendMessage={resendMessage}
+      notice={notice}
       onResendVerification={handleResendVerification}
     />
   );
